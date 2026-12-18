@@ -47,6 +47,7 @@
   .bar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
   .bar button { margin-top:0; }
   [hidden] { display:none !important; }
+  input.missing, select.missing { border-color:#ff7a66; }
   @media (max-width:480px) { .row { grid-template-columns:1fr; } }
 </style>
 </head><body>
@@ -140,6 +141,8 @@ else onAuthStateChanged(auth, user => {
 
 async function login() {
   const m = $("loginMsg"); m.textContent = "";
+  $("mEmail").classList.toggle("missing", !$("mEmail").value.trim()); $("mPass").classList.toggle("missing", !$("mPass").value);
+  if (!$("mEmail").value.trim() || !$("mPass").value) return m.textContent = "Enter both email and password.";
   try { await signInWithEmailAndPassword(auth, $("mEmail").value.trim(), $("mPass").value); $("mPass").value = ""; }
   catch (e) { m.textContent = "Login failed (" + (e.code || "error") + "). Check the email and password."; }
 }
@@ -149,7 +152,8 @@ $("logoutBtn").onclick = () => signOut(auth);
 /* add employee */
 async function addEmployee() {
   const name = $("newName").value.trim(), empId = $("newId").value.trim(), m = $("addMsg");
-  if (!name || !empId) { m.className = "msg bad"; return m.textContent = "Enter both name and employee ID."; }
+  $("newName").classList.toggle("missing", !name); $("newId").classList.toggle("missing", !empId);
+  if (!name || !empId) { m.className = "msg bad"; return m.textContent = "Enter both name and employee ID. Both are required."; }
   if (employees.some(x => x.empId === empId)) { m.className = "msg bad"; return m.textContent = "This employee ID already exists."; }
   try { await addDoc(collection(db, "employees"), { name, empId, status: "registered" }); $("newName").value = ""; $("newId").value = ""; m.className = "msg good"; m.textContent = name + " added."; }
   catch (e) { m.className = "msg bad"; m.textContent = "Could not add (" + (e.code || "error") + ")."; }
@@ -167,7 +171,7 @@ function render() {
     if (r.status === "out_requested") act = `<button data-act="genOut" data-u="${r.docId}">Generate check-out OTP</button>`;
     if (r.status === "in_otp") act = `<div class="otp-box" style="width:100%"><b>${o.inCode || "......"}</b><span>Check-in OTP. Tell it to ${esc(r.name)}</span></div><button class="alt" data-act="genIn" data-u="${r.docId}">New OTP</button>`;
     if (r.status === "out_otp") act = `<div class="otp-box" style="width:100%"><b>${o.outCode || "......"}</b><span>Check-out OTP. Tell it to ${esc(r.name)}</span></div><button class="alt" data-act="genOut" data-u="${r.docId}">New OTP</button>`;
-    const info = r.checkIn ? `<div class="meta">In: ${esc(r.checkIn)}${r.inDist !== undefined ? ` (${r.inDist} m from office)` : ""}${r.ofd !== undefined ? ` · OFD ${r.ofd} · Delivered ${r.delivered} · COD ₹${r.cod}` : ""}${r.checkOut ? ` · Out: ${esc(r.checkOut)}${r.outDist !== undefined ? ` (${r.outDist} m from office)` : ""}` : ""}</div>` : "";
+    const info = r.checkIn ? `<div class="meta">In: ${esc(r.checkIn)}${r.inDist !== undefined ? ` (${r.inDist} m from office)` : ""}${r.ofd !== undefined ? ` · OFD ${r.ofd} · Delivered ${r.delivered} · COD ₹${r.cod}${(r.notes || {}).gpay ? ` (Online ₹${r.notes.gpay})` : ""}` : ""}${r.checkOut ? ` · Out: ${esc(r.checkOut)}${r.outDist !== undefined ? ` (${r.outDist} m from office)` : ""}` : ""}</div>` : "";
     return `<section class="card"><div class="head"><div><b>${esc(r.name)}</b> (${esc(r.empId)})</div>
       <span><span class="status ${LABEL[r.status][1]}">${LABEL[r.status][0]}</span>${r.lateIn ? '<span class="status late">Late in</span>' : ""}${r.lateOut ? '<span class="status late">Late out</span>' : ""}</span></div>${info}
       <div class="actions">${act}<button class="alt" data-act="edit" data-u="${r.docId}">Edit name / ID</button>
@@ -214,6 +218,7 @@ function openEdit(uid) {
 $("editCancel").onclick = () => { $("editDlg").close(); render(); };
 $("editSave").onclick = async () => {
   const name = $("editName").value.trim(), empId = $("editId").value.trim();
+  $("editName").classList.toggle("missing", !name); $("editId").classList.toggle("missing", !empId);
   if (!name || !empId) return $("editMsg").textContent = "Name and ID are required.";
   if (employees.some(x => x.empId === empId && x.docId !== editing)) return $("editMsg").textContent = "Another employee already uses this ID.";
   try { await updateDoc(doc(db, "employees", editing), { name, empId }); $("editDlg").close(); render(); }
@@ -228,6 +233,8 @@ function showLoc() {
 }
 const locMsg = (t, cls) => { $("locMsg").className = "msg " + (cls || ""); $("locMsg").textContent = t; };
 $("setLoc").onclick = () => {
+  $("radius").classList.toggle("missing", $("radius").value.trim() === "");
+  if ($("radius").value.trim() === "") return locMsg("Enter the allowed distance in metres. This is required.", "bad");
   locMsg("Getting your location...");
   if (!navigator.geolocation) return locMsg("This browser cannot read location.", "bad");
   navigator.geolocation.getCurrentPosition(async pos => {
@@ -242,9 +249,9 @@ $("clearLoc").onclick = async () => { try { await setDoc(doc(db, "config", "offi
 
 /* export */
 $("exportBtn").onclick = () => {
-  const head = ["Employee Name", "Employee ID", "Status", "Check-in", "OFD Count", "Delivery Count", ...DENOMS.map(d => "Rs " + d + " count"), "COD Total", "Check-out", "Late check-in", "Late check-out"];
+  const head = ["Employee Name", "Employee ID", "Status", "Check-in", "OFD Count", "Delivery Count", ...DENOMS.map(d => "Rs " + d + " count"), "Online Amount", "COD Total", "Check-out", "Late check-in", "Late check-out"];
   const rows = employees.slice().sort((a, b) => a.name.localeCompare(b.name)).map(r => [r.name, r.empId, LABEL[r.status][0], r.checkIn || "", r.ofd ?? "", r.delivered ?? "",
-    ...DENOMS.map(d => (r.notes || {})[d] ?? ""), r.cod ?? "", r.checkOut || "", r.lateIn ? "Yes" : "No", r.lateOut ? "Yes" : "No"]);
+    ...DENOMS.map(d => (r.notes || {})[d] ?? ""), (r.notes || {}).gpay ?? "", r.cod ?? "", r.checkOut || "", r.lateIn ? "Yes" : "No", r.lateOut ? "Yes" : "No"]);
   const q = v => `"${String(v).replace(/"/g, '""')}"`;
   const csv = "\uFEFF" + [head, ...rows].map(r => r.map(q).join(",")).join("\r\n");
   const a = document.createElement("a");

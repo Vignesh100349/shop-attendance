@@ -47,6 +47,8 @@
   .bar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
   .bar button { margin-top:0; }
   [hidden] { display:none !important; }
+  .total.okbox { color:var(--ok); } .total.badbox { color:#ff7a66; } .total small { font-size:.75rem; font-weight:400; color:#bbb; }
+  input.missing, select.missing { border-color:#ff7a66; }
   @media (max-width:480px) { .row { grid-template-columns:1fr; } }
 </style>
 </head><body>
@@ -140,7 +142,7 @@ function render() {
     app.innerHTML = `<section class="card"><h2>Select your details</h2>
       <label for="who">Your name</label><select id="who"><option value="">Choose your name</option>${opts}</select>
       <button id="pick">Continue</button><div class="msg bad" id="eMsg"></div></section>`;
-    $("pick").onclick = () => { const v = $("who").value; if (!v) return $("eMsg").textContent = "Choose your name from the list."; setMe(v); lastSig = ""; listen(); };
+    $("pick").onclick = () => { const v = $("who").value; $("who").classList.toggle("missing", !v); if (!v) return $("eMsg").textContent = "Choose your name from the list. This is required."; setMe(v); lastSig = ""; listen(); };
     return;
   }
   const canSwitch = rec.status === "registered" || rec.status === "done";
@@ -158,18 +160,20 @@ function render() {
       <button id="verify">Verify OTP</button><div class="msg" id="eMsg"></div></section>`;
   } else if (rec.status === "in_fod") {
     body = `<section class="card"><h2>In FOD: details</h2>
-      <div class="row"><div><label for="ofd">OFD count</label><input id="ofd" type="number" min="0" value="${rec.ofd || 0}"></div>
-      <div><label for="del">Delivery count</label><input id="del" type="number" min="0" value="${rec.delivered || 0}"></div></div>
-      <label for="cod">Total COD amount (₹)</label><input id="cod" type="number" min="0" value="${rec.cod || 0}">
+      <div class="row"><div><label for="ofd">OFD count</label><input id="ofd" type="number" min="0" required value="${rec.ofd ?? ""}"></div>
+      <div><label for="del">Delivery count</label><input id="del" type="number" min="0" required value="${rec.delivered ?? ""}"></div></div>
+      <label for="cod">Total COD amount (₹)</label><input id="cod" type="number" min="0" required value="${rec.cod ?? ""}">
       <label>COD amount denomination</label>
       <table><thead><tr><th>Note / coin</th><th>Count</th><th>Amount</th></tr></thead><tbody>
-      ${DENOMS.map(d => `<tr><td>₹${d}</td><td><input type="number" min="0" data-d="${d}" value="${(rec.notes || {})[d] || 0}" aria-label="Count of ₹${d}"></td><td id="amt${d}">0</td></tr>`).join("")}
-      </tbody></table><div class="total">Denomination total: ₹<span id="dsum">0</span></div>
+      ${DENOMS.map(d => `<tr><td>₹${d}</td><td><input type="number" min="0" required data-d="${d}" value="${(rec.notes || {})[d] ?? ""}" aria-label="Count of ₹${d}"></td><td id="amt${d}">0</td></tr>`).join("")}
+      <tr><td>Online amount (GPay / UPI, enter ₹)</td><td><input id="gp" type="number" min="0" required value="${(rec.notes || {}).gpay ?? ""}" aria-label="GPay amount in rupees"></td><td id="amtg">0</td></tr>
+      </tbody></table><div class="total">Cash + online total: ₹<span id="dsum">0</span></div>
+      <div class="total" id="balbox">Balance: ₹<span id="bal">0</span> <small>(Total COD − cash − online)</small></div>
       <button id="reqOut">Request check-out</button><div class="msg bad" id="eMsg"></div></section>`;
   } else {
     body = `<section class="card"><h2>All done</h2><dl>
       <dt>Check-in</dt><dd>${esc(rec.checkIn)}</dd><dt>OFD count</dt><dd>${rec.ofd}</dd>
-      <dt>Delivery count</dt><dd>${rec.delivered}</dd><dt>COD total</dt><dd>₹${rec.cod}</dd>
+      <dt>Delivery count</dt><dd>${rec.delivered}</dd><dt>COD total</dt><dd>₹${rec.cod}</dd>${(rec.notes || {}).gpay ? `<dt>of which online</dt><dd>₹${rec.notes.gpay}</dd>` : ""}
       <dt>Check-out</dt><dd>${esc(rec.checkOut)}</dd></dl><p>Your manager will save the data.</p></section>`;
   }
   app.innerHTML = head + body;
@@ -181,7 +185,7 @@ function render() {
   }));
   on("verify", async () => {
     const m = $("eMsg"), code = $("otpField").value.trim(), out = rec.status === "out_otp";
-    if (!/^\d{6}$/.test(code)) { m.className = "msg bad"; return m.textContent = "Enter the 6-digit OTP."; }
+    if (!/^\d{6}$/.test(code)) { $("otpField").classList.add("missing"); m.className = "msg bad"; return m.textContent = "Enter the 6-digit OTP. This is required."; }
     const late = isLate(out ? CHECKOUT_BY : CHECKIN_BY);
     const patch = out ? { status: "done", checkOut: nowStr(), lateOut: late, otpAttempt: code } : { status: "in_fod", checkIn: nowStr(), lateIn: late, otpAttempt: code };
     m.className = "msg"; m.textContent = "Checking...";
@@ -189,14 +193,19 @@ function render() {
     else if (m.textContent.startsWith("Not allowed")) m.textContent = "OTP does not match. Check the code and try again.";
   });
   if (rec.status === "in_fod") {
-    const calc = () => { let t = 0; document.querySelectorAll("[data-d]").forEach(i => { const a = (+i.value || 0) * +i.dataset.d; $("amt" + i.dataset.d).textContent = a; t += a; }); $("dsum").textContent = t; return t; };
-    document.querySelectorAll("[data-d]").forEach(i => i.oninput = calc); calc();
+    const calc = () => { let t = 0; document.querySelectorAll("[data-d]").forEach(i => { const a = (+i.value || 0) * +i.dataset.d; $("amt" + i.dataset.d).textContent = a; t += a; }); const g = +$("gp").value || 0; $("amtg").textContent = g; t += g; $("dsum").textContent = t; const bal = (+$("cod").value || 0) - t; $("bal").textContent = bal; $("balbox").className = "total " + (bal === 0 ? "okbox" : "badbox"); return t; };
+    document.querySelectorAll("[data-d]").forEach(i => i.oninput = calc); $("gp").oninput = calc; $("cod").oninput = calc;
+    document.querySelectorAll("#ofd,#del,#cod,[data-d],#gp").forEach(i => i.addEventListener("input", () => i.classList.remove("missing")));
+    calc();
     on("reqOut", () => {
+      let missing = false;
+      document.querySelectorAll("#ofd,#del,#cod,[data-d],#gp").forEach(i => { const e = i.value.trim() === "" || +i.value < 0; i.classList.toggle("missing", e); if (e) missing = true; });
+      if (missing) return $("eMsg").textContent = "Fill all cells. Enter 0 where there is nothing.";
       const ofd = +$("ofd").value, del = +$("del").value;
       if (del > ofd) return $("eMsg").textContent = "Delivery count cannot be more than OFD count.";
-      const notes = {}; document.querySelectorAll("[data-d]").forEach(i => notes[i.dataset.d] = +i.value || 0);
+      const notes = {}; document.querySelectorAll("[data-d]").forEach(i => notes[i.dataset.d] = +i.value || 0); notes.gpay = +$("gp").value || 0;
       const sum = calc(), cod = +$("cod").value || 0;
-      if (cod !== sum) return $("eMsg").textContent = "Total COD (₹" + cod + ") does not match the denomination total (₹" + sum + "). Check and correct.";
+      if (cod !== sum) return $("eMsg").textContent = "Total COD (₹" + cod + ") does not match cash + online total (₹" + sum + "). Balance is ₹" + (cod - sum) + ". It must be 0.";
       withLocation($("eMsg"), "request check-out", dist => {
         const patch = { status: "out_requested", ofd, delivered: del, notes, cod }; if (dist !== null) patch.outDist = dist; save(patch, $("eMsg"));
       });
